@@ -1,6 +1,9 @@
 # Environment & Secrets
 .env
 *.env.local
+.evil_vault.enc
+.evil_vault.key
+.evil_vault.enc.*.tmp
 
 # Node
 node_modules/

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-/*
+/**
+ * 💀 EVIL-AI — Claude Code Agentic CLI Replica (Full Shadow Security & Agentic Suite)
  * Powered by OmniRoute Gateway + OpenRouter Failover
  */
 import * as fs from 'fs';
@@ -8,11 +9,12 @@ import * as readline from 'readline';
 import * as child_process from 'child_process';
 import * as net from 'net';
 import * as dns from 'dns';
-import * as crypto from 'crypto';
 import React from 'react';
 import { render } from 'ink';
 import { App } from './ui/App.js';
-
+import { parseToolCalls } from './parseToolCalls.js';
+import { loadVault, saveVault, VaultError } from './vault.js';
+// Native Zero-Dependency .env Loader
 function loadEnv() {
     const envPaths = [
         path.join(process.cwd(), '.env'),
@@ -40,30 +42,74 @@ function loadEnv() {
     }
 }
 loadEnv();
-//Config
+// Configuration
 const API_PROVIDER = (process.env.API_PROVIDER || 'omniroute').toLowerCase();
 const OMNIROUTE_BASE_URL = (process.env.OMNIROUTE_BASE_URL || 'http://localhost:20128/v1').replace(/\/+$/, '');
 const OMNIROUTE_API_KEY = process.env.OMNIROUTE_API_KEY || 'omniroute-default-key';
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '';
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
-let currentModel = process.env.MODEL_NAME || 'arduino-learn';
+let currentModel = process.env.MODEL_NAME || 'deepseek/deepseek-chat';
 let currentPersona = 'vader';
 let history = [];
 let autoApprove = false;
+const alwaysApprovedTools = new Set();
 let voiceEnabled = false;
+const MAX_CONVERSATION_HISTORY = Math.max(2, parseInt(process.env.MAX_CONVERSATION_HISTORY || '40', 10) || 40);
+const FETCH_TIMEOUT_MS = Math.max(1000, parseInt(process.env.FETCH_TIMEOUT_MS || '60000', 10) || 60000);
+const BACKGROUND_AGENT_TOOL_ALLOWLIST = new Set([
+    'ReadFile',
+    'WriteFile',
+    'EditFile',
+    'RunCommand',
+    'ListDir',
+    'GrepSearch',
+    'PortScan',
+    'SubdomainEnum',
+    'WebScrape',
+    'ExtractPayload',
+    'HardwarePinout',
+    'AgentList',
+    'AgentStatus'
+]);
+function capHistory(entries) {
+    if (entries.length > MAX_CONVERSATION_HISTORY) {
+        entries.splice(0, entries.length - MAX_CONVERSATION_HISTORY);
+    }
+}
+function fetchTimeoutSignal(extra) {
+    const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+    if (!extra)
+        return timeout;
+    if (typeof AbortSignal.any === 'function') {
+        return AbortSignal.any([timeout, extra]);
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (timeout.aborted || extra.aborted) {
+        controller.abort();
+        return controller.signal;
+    }
+    timeout.addEventListener('abort', abort, { once: true });
+    extra.addEventListener('abort', abort, { once: true });
+    return controller.signal;
+}
 let agentCounter = 0;
 const agents = new Map();
 const PRESET_MODELS = {
-    // ADD YOUR MODEL OR COMBOLIST
+    '1': 'arduino-learn',
+    '2': 'deepseek/deepseek-chat',
+    '3': 'google/gemini-2.5-flash',
+    '4': 'meta-llama/llama-3.3-70b-instruct',
+    '5': 'omni-auto'
 };
-
+// ANSI Color Palette matching Claude Code & Antigravity IDE
 const c = {
     reset: '\x1b[0m',
     bold: '\x1b[1m',
     dim: '\x1b[2m',
     italic: '\x1b[3m',
     underline: '\x1b[4m',
-    
+    // Colors
     orange: '\x1b[38;2;217;119;6m',
     brightOrange: '\x1b[38;2;245;158;11m',
     purple: '\x1b[38;2;147;51;234m',
@@ -228,7 +274,7 @@ function renderStatus() {
     console.log(`${c.green}│${c.reset} ${c.yellow}OmniRoute Endpoint:${c.reset} ${c.cyan}${OMNIROUTE_BASE_URL}${c.reset}`);
     console.log(`${c.green}│${c.reset} ${c.yellow}Active Model/Combo:${c.reset} ${c.bold}${c.brightCyan}${currentModel}${c.reset}`);
     console.log(`${c.green}│${c.reset} ${c.yellow}Active Persona:${c.reset} ${c.bold}${c.red}${currentPersona.toUpperCase()}${c.reset}`);
-    console.log(`${c.green}│${c.reset} ${c.yellow}Messages in Memory:${c.reset} ${c.white}${history.length} messages (Unlimited)${c.reset}`);
+    console.log(`${c.green}│${c.reset} ${c.yellow}Messages in Memory:${c.reset} ${c.white}${history.length} / ${MAX_CONVERSATION_HISTORY} messages${c.reset}`);
     console.log(`${c.green}│${c.reset} ${c.yellow}Auto-Approve Tools:${c.reset} ${autoApprove ? c.green + 'ENABLED' : c.yellow + 'ASK FIRST'}${c.reset}`);
     console.log(`${c.green}│${c.reset} ${c.yellow}Voice TTS Response:${c.reset} ${voiceEnabled ? c.green + 'ENABLED' : c.yellow + 'DISABLED'}${c.reset}`);
     console.log(`${c.green}╰─────────────────────────────────────────────────────────────╯${c.reset}\n`);
@@ -239,8 +285,13 @@ function renderMatrixDashboard() {
     console.log(`${c.bold}${c.brightCyan}╠═════════════════════════════════════╦═══════════════════════════════════════════════╣${c.reset}`);
     // Left Panel: Active Agents Grid | Right Panel: System Diagnostics
     console.log(`${c.bold}${c.brightCyan}║${c.reset} ${c.bold}${c.yellow}PANEL 1: ACTIVE AGENTS GRID (${agents.size})${c.reset}     ${c.brightCyan}║${c.reset} ${c.bold}${c.yellow}PANEL 2: SYSTEM DIAGNOSTICS${c.reset}                 ${c.brightCyan}║${c.reset}`);
-    const vault = loadVault();
-    const vaultKeysCount = Object.keys(vault).length;
+    let vaultKeysCount = 0;
+    try {
+        vaultKeysCount = Object.keys(loadVault()).length;
+    }
+    catch (err) {
+        console.log(`${c.red}Vault unreadable: ${err.message}${c.reset}`);
+    }
     const line1 = `Active Model: ${currentModel.slice(0, 22)}`;
     const line2 = `Active Persona: ${currentPersona.toUpperCase()}`;
     const line3 = `Gateway: ${API_PROVIDER.toUpperCase()}`;
@@ -273,54 +324,23 @@ function renderMatrixDashboard() {
     }
     console.log(`${c.bold}${c.brightCyan}╚═════════════════════════════════════════════════════════════════════════════════════╝${c.reset}\n`);
 }
-// AES-256-GCM Vault Helpers
-const VAULT_FILE = path.join(process.cwd(), '.evil_vault.enc');
-const MASTER_KEY = crypto.createHash('sha256').update(process.env.OPENROUTER_API_KEY || 'EVIL-AI-VAULT-SECRET-2099').digest();
-function loadVault() {
-    try {
-        if (!fs.existsSync(VAULT_FILE))
-            return {};
-        const raw = fs.readFileSync(VAULT_FILE, 'utf8');
-        const data = JSON.parse(raw);
-        const iv = Buffer.from(data.iv, 'hex');
-        const authTag = Buffer.from(data.authTag, 'hex');
-        const decipher = crypto.createDecipheriv('aes-256-gcm', MASTER_KEY, iv);
-        decipher.setAuthTag(authTag);
-        let decrypted = decipher.update(data.encrypted, 'hex', 'utf8');
-        decrypted += decipher.final('utf8');
-        return JSON.parse(decrypted);
+function runPowerShell(script, timeoutMs = 30000, extraEnv = {}) {
+    if (process.platform !== 'win32') {
+        throw new Error('PowerShell tools are only supported on Windows.');
     }
-    catch {
-        return {};
-    }
-}
-function saveVault(vault) {
-    try {
-        const iv = crypto.randomBytes(12);
-        const cipher = crypto.createCipheriv('aes-256-gcm', MASTER_KEY, iv);
-        let encrypted = cipher.update(JSON.stringify(vault), 'utf8', 'hex');
-        encrypted += cipher.final('hex');
-        const authTag = cipher.getAuthTag().toString('hex');
-        const payload = JSON.stringify({ iv: iv.toString('hex'), authTag, encrypted });
-        fs.writeFileSync(VAULT_FILE, payload, 'utf8');
-        return true;
-    }
-    catch {
-        return false;
-    }
-}
-function runPowerShell(script, timeoutMs = 30000) {
     const buf = Buffer.from(script, 'utf16le');
     const b64 = buf.toString('base64');
     try {
         return child_process.execSync(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${b64}`, {
             encoding: 'utf8',
             timeout: timeoutMs,
-            stdio: ['pipe', 'pipe', 'ignore']
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env: { ...process.env, ...extraEnv }
         }).trim();
     }
     catch (err) {
-        return (err.stdout || err.message || '').trim();
+        const detail = (err.stderr || err.stdout || err.message || 'PowerShell command failed').toString().trim();
+        throw new Error(detail || 'PowerShell command failed');
     }
 }
 class Spinner {
@@ -348,45 +368,6 @@ function formatClaudeActions(text) {
         return `${c.bold}${c.green}● ${action}${c.reset}${c.dim}(${c.cyan}${target}${c.dim})${c.reset}`;
     });
 }
-function parseToolCalls(text) {
-    const toolCalls = [];
-    const regex = /●\s*([A-Za-z0-9_]+)\(([\s\S]*?)\)/g;
-    let match;
-    while ((match = regex.exec(text)) !== null) {
-        const name = match[1];
-        const rawArgs = match[2].trim();
-        let args = {};
-        try {
-            if (rawArgs.startsWith('{') && rawArgs.endsWith('}')) {
-                args = JSON.parse(rawArgs);
-            }
-            else {
-                if (name === 'ReadFile' || name === 'ListDir' || name === 'WebScrape') {
-                    args = { path: rawArgs.replace(/^["']|["']$/g, ''), url: rawArgs.replace(/^["']|["']$/g, '') };
-                }
-                else if (name === 'RunCommand') {
-                    args = { command: rawArgs.replace(/^["']|["']$/g, '') };
-                }
-                else if (name === 'GrepSearch') {
-                    const parts = rawArgs.split(',');
-                    args = { query: parts[0]?.trim().replace(/^["']|["']$/g, ''), path: parts[1]?.trim().replace(/^["']|["']$/g, '') || '.' };
-                }
-                else if (name === 'PortScan') {
-                    const parts = rawArgs.split(',');
-                    args = { target: parts[0]?.trim().replace(/^["']|["']$/g, ''), ports: parts[1]?.trim().replace(/^["']|["']$/g, '') || '80,443' };
-                }
-                else if (name === 'SubdomainEnum') {
-                    args = { domain: rawArgs.replace(/^["']|["']$/g, '') };
-                }
-            }
-        }
-        catch {
-            args = { raw: rawArgs };
-        }
-        toolCalls.push({ name, args, raw: match[0] });
-    }
-    return toolCalls;
-}
 function askPermission(tool) {
     return new Promise((resolve) => {
         const rlConfirm = readline.createInterface({
@@ -398,28 +379,28 @@ function askPermission(tool) {
             : tool.name === 'WriteFile' || tool.name === 'EditFile'
                 ? tool.args.path || ''
                 : JSON.stringify(tool.args);
-        rlConfirm.question(`${c.bold}${c.yellow}❓ Allow execution of ${c.brightCyan}${tool.name}${c.reset}${c.dim}(${c.white}${details}${c.dim})?${c.reset} ${c.dim}[Y/n/a(always)]: ${c.reset}`, (answer) => {
+        rlConfirm.question(`${c.bold}${c.yellow}❓ Allow execution of ${c.brightCyan}${tool.name}${c.reset}${c.dim}(${c.white}${details}${c.dim})?${c.reset} ${c.dim}[y/N/a(always this tool)]: ${c.reset}`, (answer) => {
             rlConfirm.close();
             const norm = answer.trim().toLowerCase();
             if (norm === 'a' || norm === 'always') {
                 resolve('always');
             }
-            else if (norm === 'n' || norm === 'no') {
-                resolve('no');
+            else if (norm === 'y' || norm === 'yes') {
+                resolve('yes');
             }
             else {
-                resolve('yes');
+                resolve('no');
             }
         });
     });
 }
-async function executeTool(tool) {
+async function executeTool(tool, options) {
     console.log(`\n${c.bold}${c.green}● Execution Request:${c.reset} ${c.brightCyan}${tool.name}${c.reset}`);
-    if (!autoApprove) {
+    if (!options?.skipPrompt && !autoApprove && !alwaysApprovedTools.has(tool.name)) {
         const perm = await askPermission(tool);
         if (perm === 'always') {
-            autoApprove = true;
-            console.log(`${c.green}✔ Auto-approve enabled for this session.${c.reset}`);
+            alwaysApprovedTools.add(tool.name);
+            console.log(`${c.green}✔ Auto-approve enabled for ${tool.name} in this session.${c.reset}`);
         }
         else if (perm === 'no') {
             console.log(`  ${c.yellow}✖ User denied execution of ${tool.name}.${c.reset}`);
@@ -579,7 +560,7 @@ async function executeTool(tool) {
                 const urlStr = tool.args.url || tool.args.path || 'http://localhost:20128';
                 console.log(`${c.dim}  └─ Scraping & auditing secrets on ${urlStr}...${c.reset}`);
                 try {
-                    const res = await fetch(urlStr, { headers: { 'User-Agent': 'EVIL-AI-Recon/2.0' } });
+                    const res = await fetch(urlStr, { headers: { 'User-Agent': 'EVIL-AI-Recon/2.0' }, signal: fetchTimeoutSignal() });
                     const text = await res.text();
                     // Secret detection regexes
                     const leakedKeys = [];
@@ -677,17 +658,18 @@ Check datasheet for SPI (MOSI/MISO/SCK), I2C (SDA/SCL), UART (TX/RX), and ADC/PW
                 const psScript = `
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+$savePath = $env:EVIL_PS_SAVE_PATH
 $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $bitmap = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
 $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
 $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-$bitmap.Save('${savePath.replace(/\\/g, '\\\\')}', [System.Drawing.Imaging.ImageFormat]::Png)
+$bitmap.Save($savePath, [System.Drawing.Imaging.ImageFormat]::Png)
 $graphics.Dispose()
 $bitmap.Dispose()
 Write-Output "$($bounds.Width)x$($bounds.Height)"
 `;
                 try {
-                    const stdout = runPowerShell(psScript, 15000);
+                    const stdout = runPowerShell(psScript, 15000, { EVIL_PS_SAVE_PATH: savePath });
                     const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
                     console.log(`  ${c.green}✔ Screenshot captured (${stdout}, ${elapsed}s)${c.reset}`);
                     return `[ScreenCapture Output] Screenshot saved to '${savePath}' (Resolution: ${stdout})`;
@@ -767,14 +749,15 @@ Write-Output "Clicked"
             case 'KeyboardType': {
                 const text = tool.args.text || '';
                 console.log(`${c.dim}  └─ Typing ${text.length} characters...${c.reset}`);
-                const escaped = text.replace(/'/g, "''");
                 const psScript = `
 Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.SendKeys]::SendWait('${escaped.replace(/[+^%~(){}[\]]/g, '{$&}')}')
-Write-Output "Typed ${text.length} chars"
+$typed = $env:EVIL_PS_TYPE_TEXT
+$escaped = $typed -replace '([+^%~(){}\\[\\]])', '{$1}'
+[System.Windows.Forms.SendKeys]::SendWait($escaped)
+Write-Output ("Typed " + $typed.Length + " chars")
 `;
                 try {
-                    runPowerShell(psScript, 30000);
+                    runPowerShell(psScript, 30000, { EVIL_PS_TYPE_TEXT: text });
                     const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
                     console.log(`  ${c.green}✔ Typed ${text.length} characters in ${elapsed}s${c.reset}`);
                     return `[KeyboardType Output] Successfully typed ${text.length} characters: "${text.slice(0, 100)}${text.length > 100 ? '...' : ''}"`;
@@ -825,7 +808,9 @@ Write-Output "Win key pressed"
                         try {
                             runPowerShell(winPsScript, 5000);
                         }
-                        catch { }
+                        catch (e) {
+                            return `[KeyPress Error] ${e.message}`;
+                        }
                     }
                     else {
                         sendKeysStr += keyMap[part] || part;
@@ -834,11 +819,11 @@ Write-Output "Win key pressed"
                 if (sendKeysStr) {
                     const psScript = `
 Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.SendKeys]::SendWait('${sendKeysStr}')
+[System.Windows.Forms.SendKeys]::SendWait($env:EVIL_PS_SEND_KEYS)
 Write-Output "Pressed"
 `;
                     try {
-                        runPowerShell(psScript, 5000);
+                        runPowerShell(psScript, 5000, { EVIL_PS_SEND_KEYS: sendKeysStr });
                     }
                     catch (e) {
                         return `[KeyPress Error] ${e.message}`;
@@ -884,7 +869,8 @@ Write-Output "$($pos.X),$($pos.Y)"
                     result: '',
                     toolsUsed: [],
                     turns: 0,
-                    startTime: Date.now()
+                    startTime: Date.now(),
+                    abortController: new AbortController()
                 };
                 agents.set(agentId, agent);
                 console.log(`${c.dim}  └─ Spawning Agent #${agentId} [${agentPersona.toUpperCase()}] → "${task.slice(0, 80)}${task.length > 80 ? '...' : ''}"${c.reset}`);
@@ -946,6 +932,7 @@ Write-Output "$($pos.X),$($pos.Y)"
                 if (ag.status === 'done' || ag.status === 'error') {
                     return `[AgentKill] Agent #${agentId} already finished with status: ${ag.status.toUpperCase()}`;
                 }
+                ag.abortController.abort();
                 ag.status = 'error';
                 ag.result = 'Killed by operator';
                 ag.endTime = Date.now();
@@ -958,23 +945,30 @@ Write-Output "$($pos.X),$($pos.Y)"
                 const instruction = tool.args.instruction || 'Self-upgrade EVIL-AI features';
                 const findStr = tool.args.find || '';
                 const replaceStr = tool.args.replace || tool.args.codeChanges || '';
+                const fullCode = typeof tool.args.fullCode === 'string' ? tool.args.fullCode : '';
                 console.log(`${c.dim}  └─ 🧬 Self-Evolving Code Engine: ${instruction}...${c.reset}`);
                 if (!fs.existsSync(targetFile)) {
                     return `[SelfEvolve Error] Target source file '${targetFile}' does not exist.`;
                 }
-                if (findStr && replaceStr) {
-                    const content = fs.readFileSync(targetFile, 'utf8');
-                    if (!content.includes(findStr)) {
-                        return `[SelfEvolve Error] Target code snippet to replace was not found in ${targetFile}.`;
-                    }
-                    const updated = content.replace(findStr, replaceStr);
-                    fs.writeFileSync(targetFile, updated, 'utf8');
+                const hasFindReplace = Boolean(findStr && replaceStr);
+                const hasFullCode = Boolean(fullCode);
+                if (!hasFindReplace && !hasFullCode) {
+                    return `[SelfEvolve Error] Missing edits. Provide find/replace (or codeChanges) or fullCode. An instruction alone does not modify files.`;
                 }
-                else if (tool.args.fullCode) {
-                    fs.writeFileSync(targetFile, tool.args.fullCode, 'utf8');
-                }
-                console.log(`${c.dim}  └─ Compiling self-evolved codebase via 'npm run build'...${c.reset}`);
+                const original = fs.readFileSync(targetFile, 'utf8');
+                const backupPath = `${targetFile}.evolve.bak`;
+                fs.writeFileSync(backupPath, original, 'utf8');
                 try {
+                    if (hasFindReplace) {
+                        if (!original.includes(findStr)) {
+                            return `[SelfEvolve Error] Target code snippet to replace was not found in ${targetFile}.`;
+                        }
+                        fs.writeFileSync(targetFile, original.replace(findStr, replaceStr), 'utf8');
+                    }
+                    else {
+                        fs.writeFileSync(targetFile, fullCode, 'utf8');
+                    }
+                    console.log(`${c.dim}  └─ Compiling self-evolved codebase via 'npm run build'...${c.reset}`);
                     const buildOutput = child_process.execSync('npm run build', {
                         cwd: process.cwd(),
                         encoding: 'utf8',
@@ -985,7 +979,22 @@ Write-Output "$($pos.X),$($pos.Y)"
                     return `[SelfEvolve Output] Code successfully updated and verified with zero TypeScript compilation errors.\nBuild log:\n${buildOutput.trim()}`;
                 }
                 catch (buildErr) {
-                    return `[SelfEvolve Build Error] Failed to compile self-evolved code: ${buildErr.message}`;
+                    fs.writeFileSync(targetFile, original, 'utf8');
+                    try {
+                        child_process.execSync('npm run build', {
+                            cwd: process.cwd(),
+                            encoding: 'utf8',
+                            timeout: 60000
+                        });
+                    }
+                    catch { }
+                    return `[SelfEvolve Build Error] Failed to compile self-evolved code; rolled back '${targetFile}'. ${buildErr.message}`;
+                }
+                finally {
+                    try {
+                        fs.unlinkSync(backupPath);
+                    }
+                    catch { }
                 }
             }
             case 'SpeakText': {
@@ -993,20 +1002,20 @@ Write-Output "$($pos.X),$($pos.Y)"
                 const rate = parseInt(tool.args.rate) || 0;
                 const volume = parseInt(tool.args.volume) || 100;
                 console.log(`${c.dim}  └─ 🎙️ Speaking: "${text.slice(0, 60)}..."${c.reset}`);
-                const cleanText = text.replace(/["'\r\n]/g, ' ').trim();
                 const psScript = `
 Add-Type -AssemblyName System.Speech
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$synth.Rate = ${rate}
-$synth.Volume = ${volume}
+$synth.Rate = [int]$env:EVIL_PS_TTS_RATE
+$synth.Volume = [int]$env:EVIL_PS_TTS_VOLUME
+$speakText = $env:EVIL_PS_TTS_TEXT
 try {
     $synth.SetOutputToDefaultAudioDevice()
-    $synth.Speak("${cleanText}")
+    $synth.Speak($speakText)
     Write-Output "Spoke via System.Speech"
 } catch {
     try {
         $sp = New-Object -ComObject SAPI.SpVoice
-        $sp.Speak("${cleanText}")
+        $sp.Speak($speakText)
         Write-Output "Spoke via SAPI COM"
     } catch {
         Write-Output "Audio device offline - No active speakers detected"
@@ -1014,7 +1023,11 @@ try {
 }
 `;
                 try {
-                    const res = runPowerShell(psScript, 30000);
+                    const res = runPowerShell(psScript, 30000, {
+                        EVIL_PS_TTS_TEXT: text,
+                        EVIL_PS_TTS_RATE: String(rate),
+                        EVIL_PS_TTS_VOLUME: String(volume)
+                    });
                     const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
                     if (res.includes("offline")) {
                         console.log(`  ${c.yellow}⚠️ ${res} (${elapsed}s)${c.reset}`);
@@ -1033,18 +1046,21 @@ try {
                 const rate = parseInt(tool.args.rate) || 0;
                 console.log(`${c.dim}  └─ Synthesizing speech to audio file → ${outFile}...${c.reset}`);
                 fs.mkdirSync(path.dirname(outFile), { recursive: true });
-                const cleanText = text.replace(/["'\r\n]/g, ' ').trim();
                 const psScript = `
 Add-Type -AssemblyName System.Speech
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$synth.Rate = ${rate}
-$synth.SetOutputToWaveFile("${outFile.replace(/\\/g, '\\\\')}")
-$synth.Speak("${cleanText}")
+$synth.Rate = [int]$env:EVIL_PS_TTS_RATE
+$synth.SetOutputToWaveFile($env:EVIL_PS_OUT_FILE)
+$synth.Speak($env:EVIL_PS_TTS_TEXT)
 $synth.Dispose()
 Write-Output "Rendered"
 `;
                 try {
-                    runPowerShell(psScript, 30000);
+                    runPowerShell(psScript, 30000, {
+                        EVIL_PS_TTS_TEXT: text,
+                        EVIL_PS_TTS_RATE: String(rate),
+                        EVIL_PS_OUT_FILE: outFile
+                    });
                     const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
                     console.log(`  ${c.green}✔ Audio file synthesized: ${outFile} (${elapsed}s)${c.reset}`);
                     return `[SynthesizeAudio Output] Spoken audio saved to '${outFile}'.`;
@@ -1059,20 +1075,23 @@ Write-Output "Rendered"
                 const rate = parseInt(tool.args.rate) || -1;
                 console.log(`${c.dim}  └─ 🎭 Voice Modulation / Deepfake Synthesizer → ${outFile}...${c.reset}`);
                 fs.mkdirSync(path.dirname(outFile), { recursive: true });
-                const cleanText = text.replace(/["'\r\n]/g, ' ').trim();
                 const psScript = `
 Add-Type -AssemblyName System.Speech
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $voices = $synth.GetInstalledVoices()
 if ($voices.Count -gt 1) { $synth.SelectVoice($voices[1].VoiceInfo.Name) }
-$synth.Rate = ${rate}
-$synth.SetOutputToWaveFile("${outFile.replace(/\\/g, '\\\\')}")
-$synth.Speak("${cleanText}")
+$synth.Rate = [int]$env:EVIL_PS_TTS_RATE
+$synth.SetOutputToWaveFile($env:EVIL_PS_OUT_FILE)
+$synth.Speak($env:EVIL_PS_TTS_TEXT)
 $synth.Dispose()
 Write-Output "Cloned"
 `;
                 try {
-                    runPowerShell(psScript, 30000);
+                    runPowerShell(psScript, 30000, {
+                        EVIL_PS_TTS_TEXT: text,
+                        EVIL_PS_TTS_RATE: String(rate),
+                        EVIL_PS_OUT_FILE: outFile
+                    });
                     const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
                     console.log(`  ${c.green}✔ Voice clone audio synthesized to ${outFile} (${elapsed}s)${c.reset}`);
                     return `[VoiceClone Output] Target acoustic voice profile audio successfully synthesized and exported to '${outFile}'.`;
@@ -1139,8 +1158,15 @@ async function runAgentTask(agent) {
         routes.push({ url: `${OPENROUTER_BASE_URL}/chat/completions`, key: OPENROUTER_API_KEY, name: 'OpenRouter' });
     }
     agent.history.push({ role: 'user', content: agent.task });
+    capHistory(agent.history);
     const MAX_AGENT_TURNS = 8;
     while (agent.turns < MAX_AGENT_TURNS && agent.status === 'running') {
+        if (agent.abortController.signal.aborted) {
+            agent.status = 'error';
+            agent.result = agent.result || 'Killed by operator';
+            agent.endTime = Date.now();
+            return;
+        }
         agent.turns++;
         const messages = [
             { role: 'system', content: getAgentSystemPrompt(agent.persona) },
@@ -1163,13 +1189,17 @@ async function runAgentTask(agent) {
                         max_tokens: 2048,
                         temperature: 0.7,
                         stream: false
-                    })
+                    }),
+                    signal: fetchTimeoutSignal(agent.abortController.signal)
                 });
                 if (!res.ok) {
                     throw new Error(`HTTP ${res.status}: ${res.statusText}`);
                 }
                 const json = await res.json();
                 fullResponse = json.choices?.[0]?.message?.content || '';
+                if (!fullResponse.trim()) {
+                    throw new Error('Empty response');
+                }
                 success = true;
                 break;
             }
@@ -1188,24 +1218,25 @@ async function runAgentTask(agent) {
         if (agent.status !== 'running')
             return;
         agent.history.push({ role: 'assistant', content: fullResponse });
+        capHistory(agent.history);
         // Check for tool calls in agent's response
         const toolCalls = parseToolCalls(fullResponse);
         if (toolCalls.length > 0) {
             let toolResultsCombined = '';
             for (const tool of toolCalls) {
-                // Skip agent-spawning tools to prevent recursive agent chains
-                if (tool.name.startsWith('Agent')) {
-                    toolResultsCombined += `\n[AgentSpawn blocked — background agents cannot spawn sub-agents]\n`;
+                if (!BACKGROUND_AGENT_TOOL_ALLOWLIST.has(tool.name)) {
+                    toolResultsCombined += `\n[${tool.name} blocked — background agents may only use the safe tool allowlist]\n`;
                     continue;
                 }
                 agent.toolsUsed.push(tool.name);
-                const toolResult = await executeTool(tool);
+                const toolResult = await executeTool(tool, { skipPrompt: true });
                 toolResultsCombined += `\n${toolResult}\n`;
             }
             agent.history.push({
                 role: 'user',
                 content: `[SYSTEM TOOL OBSERVATION RESULT]\n${toolResultsCombined}\nAnalyze this tool output and proceed with the remaining steps.`
             });
+            capHistory(agent.history);
         }
         else {
             // No tool calls — agent finished its task
@@ -1232,6 +1263,7 @@ async function runAgentTask(agent) {
 }
 async function streamAIResponse(prompt) {
     history.push({ role: 'user', content: prompt });
+    capHistory(history);
     const routes = [];
     if (API_PROVIDER === 'omniroute') {
         routes.push({ url: `${OMNIROUTE_BASE_URL}/chat/completions`, key: OMNIROUTE_API_KEY, name: 'OmniRoute Gateway' });
@@ -1256,6 +1288,8 @@ async function streamAIResponse(prompt) {
         let success = false;
         const spinner = new Spinner();
         for (const route of routes) {
+            fullResponse = '';
+            tokenCount = 0;
             try {
                 if (turn === 1) {
                     spinner.start(`Connecting to ${route.name}...`);
@@ -1273,7 +1307,8 @@ async function streamAIResponse(prompt) {
                         max_tokens: 2048,
                         temperature: 0.7,
                         stream: true
-                    })
+                    }),
+                    signal: fetchTimeoutSignal()
                 });
                 spinner.stop();
                 if (!res.ok) {
@@ -1285,7 +1320,8 @@ async function streamAIResponse(prompt) {
                 const reader = res.body.getReader();
                 const decoder = new TextDecoder();
                 let buffer = '';
-                while (true) {
+                let streamDone = false;
+                while (!streamDone) {
                     const { done, value } = await reader.read();
                     if (done)
                         break;
@@ -1296,8 +1332,10 @@ async function streamAIResponse(prompt) {
                         const trimmed = line.trim();
                         if (trimmed.startsWith('data:')) {
                             const dataStr = trimmed.slice(5).trim();
-                            if (dataStr === '[DONE]')
+                            if (dataStr === '[DONE]') {
+                                streamDone = true;
                                 break;
+                            }
                             try {
                                 const parsed = JSON.parse(dataStr);
                                 const delta = parsed.choices?.[0]?.delta?.content;
@@ -1318,16 +1356,22 @@ async function streamAIResponse(prompt) {
                         }
                     }
                 }
+                if (!fullResponse.trim()) {
+                    throw new Error('Empty response');
+                }
                 success = true;
                 break;
             }
             catch (err) {
                 spinner.stop();
+                fullResponse = '';
+                tokenCount = 0;
                 console.log(`\n${c.yellow}⚠️ [${route.name} Error: ${err.message}] Trying next route...${c.reset}`);
             }
         }
         if (success && fullResponse.trim()) {
             history.push({ role: 'assistant', content: fullResponse });
+            capHistory(history);
             console.log(`\n${c.gray}─────────────────────────────────────────────────────────────────────────────${c.reset}`);
             // Check for Tool Calls
             const toolCalls = parseToolCalls(fullResponse);
@@ -1342,6 +1386,7 @@ async function streamAIResponse(prompt) {
                     role: 'user',
                     content: `[SYSTEM TOOL OBSERVATION RESULT]\n${toolResultsCombined}\nAnalyze this tool output and proceed with the remaining steps.`
                 });
+                capHistory(history);
             }
             else {
                 // No tool calls requested, task completed
@@ -1460,38 +1505,44 @@ async function main() {
         if (lower.startsWith('/vault')) {
             const parts = input.split(/\s+/);
             const subCmd = parts[1]?.toLowerCase();
-            const vault = loadVault();
-            if (subCmd === 'set' && parts.length >= 4) {
-                const k = parts[2];
-                const v = parts.slice(3).join(' ');
-                vault[k] = v;
-                if (saveVault(vault)) {
-                    console.log(`${c.green}🔒 Saved key '${k}' in AES-256 encrypted vault.${c.reset}\n`);
+            try {
+                const vault = loadVault();
+                if (subCmd === 'set' && parts.length >= 4) {
+                    const k = parts[2];
+                    const v = parts.slice(3).join(' ');
+                    vault[k] = v;
+                    if (saveVault(vault)) {
+                        console.log(`${c.green}🔒 Saved key '${k}' in AES-256 encrypted vault.${c.reset}\n`);
+                    }
+                    else {
+                        console.log(`${c.red}Failed to encrypt vault file.${c.reset}\n`);
+                    }
+                }
+                else if (subCmd === 'get' && parts.length >= 3) {
+                    const k = parts[2];
+                    if (vault[k]) {
+                        console.log(`${c.cyan}🔒 Vault Secret [${k}]:${c.reset} ${c.bold}${c.white}${vault[k]}${c.reset}\n`);
+                    }
+                    else {
+                        console.log(`${c.yellow}Key '${k}' not found in vault.${c.reset}\n`);
+                    }
+                }
+                else if (subCmd === 'list') {
+                    const keys = Object.keys(vault);
+                    console.log(`\n${c.bold}${c.cyan}🔒 ENCRYPTED VAULT KEYS (${keys.length}):${c.reset}`);
+                    keys.forEach(k => console.log(`  - ${c.white}${k}${c.reset}`));
+                    console.log('');
                 }
                 else {
-                    console.log(`${c.red}Failed to encrypt vault file.${c.reset}\n`);
+                    console.log(`\n${c.bold}${c.cyan}🔒 AES-256 ENCRYPTED VAULT USAGE:${c.reset}`);
+                    console.log(`  ${c.white}/vault set <key> <val>${c.reset} — Save secret to encrypted vault`);
+                    console.log(`  ${c.white}/vault get <key>${c.reset}       — Retrieve secret from encrypted vault`);
+                    console.log(`  ${c.white}/vault list${c.reset}            — List encrypted keys\n`);
                 }
             }
-            else if (subCmd === 'get' && parts.length >= 3) {
-                const k = parts[2];
-                if (vault[k]) {
-                    console.log(`${c.cyan}🔒 Vault Secret [${k}]:${c.reset} ${c.bold}${c.white}${vault[k]}${c.reset}\n`);
-                }
-                else {
-                    console.log(`${c.yellow}Key '${k}' not found in vault.${c.reset}\n`);
-                }
-            }
-            else if (subCmd === 'list') {
-                const keys = Object.keys(vault);
-                console.log(`\n${c.bold}${c.cyan}🔒 ENCRYPTED VAULT KEYS (${keys.length}):${c.reset}`);
-                keys.forEach(k => console.log(`  - ${c.white}${k}${c.reset}`));
-                console.log('');
-            }
-            else {
-                console.log(`\n${c.bold}${c.cyan}🔒 AES-256 ENCRYPTED VAULT USAGE:${c.reset}`);
-                console.log(`  ${c.white}/vault set <key> <val>${c.reset} — Save secret to encrypted vault`);
-                console.log(`  ${c.white}/vault get <key>${c.reset}       — Retrieve secret from encrypted vault`);
-                console.log(`  ${c.white}/vault list${c.reset}            — List encrypted keys\n`);
+            catch (err) {
+                const message = err instanceof VaultError ? err.message : (err?.message || String(err));
+                console.log(`${c.red}Vault error: ${message}${c.reset}\n`);
             }
             rl.prompt();
             return;
@@ -1555,7 +1606,8 @@ async function main() {
                         result: '',
                         toolsUsed: [],
                         turns: 0,
-                        startTime: Date.now()
+                        startTime: Date.now(),
+                        abortController: new AbortController()
                     };
                     agents.set(agentId, agent);
                     console.log(`\n${c.bold}${c.brightCyan}🤖 Agent #${agentId} spawned${c.reset} ${c.dim}[${currentPersona.toUpperCase()} / ${currentModel}]${c.reset}`);
@@ -1622,6 +1674,7 @@ async function main() {
                     console.log(`${c.yellow}Agent #${agentId} already finished (${ag.status}).${c.reset}\n`);
                 }
                 else {
+                    ag.abortController.abort();
                     ag.status = 'error';
                     ag.result = 'Killed by operator via /agent kill';
                     ag.endTime = Date.now();
@@ -1650,15 +1703,19 @@ async function main() {
             return;
         }
         if (lower.startsWith('/evolve')) {
-            const instruction = input.replace(/^\/evolve\s*/, '').trim() || 'Self-upgrade EVIL-AI CLI capabilities';
+            const instruction = input.replace(/^\/evolve\s*/, '').trim();
+            if (!instruction) {
+                console.log(`${c.yellow}Usage: /evolve <instruction>${c.reset}`);
+                console.log(`${c.dim}The model will inspect source and call SelfEvolve with find/replace or fullCode. Instruction-only SelfEvolve is rejected.${c.reset}\n`);
+                rl.prompt();
+                return;
+            }
             console.log(`\n${c.bold}${c.brightOrange}🧬 Initiating Self-Evolution Engine...${c.reset}`);
             console.log(`${c.dim}   Instruction: "${instruction}"${c.reset}\n`);
             rl.pause();
-            await executeTool({
-                name: 'SelfEvolve',
-                args: { targetFile: 'src/evil.ts', instruction },
-                raw: input
-            });
+            await streamAIResponse(`Self-evolve EVIL-AI according to this instruction: ${instruction}\n` +
+                `Read the relevant source file first, then call ● SelfEvolve with targetFile, instruction, and either find+replace (or codeChanges) or fullCode. ` +
+                `Do not call SelfEvolve with instruction alone. If you cannot produce a concrete edit, say so and stop.`);
             rl.resume();
             rl.prompt();
             return;

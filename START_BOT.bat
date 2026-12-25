@@ -61,14 +61,18 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM Install dependencies
-echo [*] Installing dependencies...
-pip install --upgrade pip setuptools wheel > nul 2>&1
-pip install -r requirements.txt
+REM Install dependencies only when they are missing
+python -c "import telegram, httpx, dotenv" > nul 2>&1
 if errorlevel 1 (
-    echo [-] Failed to install dependencies
-    pause
-    exit /b 1
+    echo [*] Installing dependencies...
+    pip install -r requirements.txt
+    if errorlevel 1 (
+        echo [-] Failed to install dependencies
+        pause
+        exit /b 1
+    )
+) else (
+    echo [+] Dependencies already satisfied
 )
 
 echo.
