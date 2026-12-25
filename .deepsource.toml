@@ -5,6 +5,10 @@ exclude_patterns = [
   "node_modules/**"
 ]
 
+test_patterns = [
+  "scripts/**"
+]
+
 [[analyzers]]
 name = "javascript"
 enabled = true
