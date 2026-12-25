@@ -259,16 +259,11 @@ Presets are per user and last for the bot process lifetime.
 - Writes are atomic (temp file + rename) with mode `0600`
 - A wrong passphrase fails closed and does **not** overwrite the existing vault
 
-Set a dedicated passphrase:
-
-```bash
-# in .env
-EVIL_VAULT_KEY=use-a-long-random-passphrase
-```
+Set a dedicated passphrase in `.env` using the commented `EVIL_VAULT_KEY` line from [`.env.example`](.env.example). Do not commit that value.
 
 ```text
-/vault set api-token s3cret
-/vault get api-token
+/vault set <key> <value>
+/vault get <key>
 /vault list
 ```
 
