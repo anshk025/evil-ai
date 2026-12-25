@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72" role="img" aria-labelledby="evilAiLogoTitle evilAiLogoDesc">
+  <title id="evilAiLogoTitle">EVIL-AI</title>
+  <desc id="evilAiLogoDesc">Obsidian badge with a silver visor, crimson slit, and violet core for EVIL-AI and VADER-GEM.</desc>
+  <defs>
+    <linearGradient id="evilAiObsidian" x1="8" y1="4" x2="64" y2="68" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1A1A24"/>
+      <stop offset="0.55" stop-color="#101018"/>
+      <stop offset="1" stop-color="#07070C"/>
+    </linearGradient>
+    <linearGradient id="evilAiSilver" x1="18" y1="16" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F4F5FA"/>
+      <stop offset="0.5" stop-color="#C8CAD6"/>
+      <stop offset="1" stop-color="#8E91A3"/>
+    </linearGradient>
+    <linearGradient id="evilAiCrimson" x1="22" y1="34" x2="50" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9F1239"/>
+      <stop offset="0.5" stop-color="#FB7185"/>
+      <stop offset="1" stop-color="#9F1239"/>
+    </linearGradient>
+    <linearGradient id="evilAiViolet" x1="36" y1="44" x2="36" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C4B5FD"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+    <clipPath id="evilAiBadgeClip">
+      <rect x="2" y="2" width="68" height="68" rx="16"/>
+    </clipPath>
+  </defs>
+
+  <rect x="2" y="2" width="68" height="68" rx="16" fill="url(#evilAiObsidian)"/>
+  <rect x="2.75" y="2.75" width="66.5" height="66.5" rx="15.25" fill="none" stroke="#D6D7E2" stroke-width="1.5"/>
+  <rect x="6" y="6" width="60" height="60" rx="12.5" fill="none" stroke="#7C3AED" stroke-opacity="0.55" stroke-width="1"/>
+
+  <g clip-path="url(#evilAiBadgeClip)">
+    <path d="M14 18.5h8.5" stroke="#E8E9F0" stroke-width="1.25" stroke-linecap="round"/>
+    <path d="M49.5 18.5H58" stroke="#E8E9F0" stroke-width="1.25" stroke-linecap="round"/>
+    <path d="M14 53.5h8.5" stroke="#E8E9F0" stroke-width="1.25" stroke-linecap="round"/>
+    <path d="M49.5 53.5H58" stroke="#E8E9F0" stroke-width="1.25" stroke-linecap="round"/>
+
+    <path d="M18.5 24.5 36 52.5 53.5 24.5" fill="none" stroke="url(#evilAiSilver)" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M24 28.5 36 47.5 48 28.5" fill="none" stroke="#7C3AED" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+
+    <rect x="23.5" y="32.4" width="25" height="3.2" rx="1.6" fill="url(#evilAiCrimson)"/>
+    <circle cx="36" cy="34" r="1.55" fill="#FFF1F2"/>
+
+    <path d="M36 46.2 39.4 50.6 36 55 32.6 50.6Z" fill="url(#evilAiViolet)"/>
+    <path d="M36 47.6 38.1 50.6 36 53.6 33.9 50.6Z" fill="#EDE9FE"/>
+  </g>
+</svg>
