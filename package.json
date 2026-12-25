@@ -17,6 +17,7 @@
     "build": "tsc",
     "start": "node bin/evil.js",
     "dev": "ts-node src/evil.ts",
+    "test": "npm run build && node scripts/test-parser-vault.mjs && python3 -m py_compile nvidia_api_chat.py",
     "publish-pkg": "npm run build && npm publish --access public"
   },
   "keywords": [
@@ -33,6 +34,7 @@
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^20.19.43",
+    "@types/react": "^19.3.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3"
   },
@@ -40,7 +42,6 @@
     "node": ">=18.0.0"
   },
   "dependencies": {
-    "@types/react": "^19.3.0",
     "ink": "^7.1.1",
     "react": "^19.3.0"
   }
