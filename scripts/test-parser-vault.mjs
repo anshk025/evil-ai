@@ -1,4 +1,5 @@
 import assert from 'assert';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -49,7 +50,9 @@ async function testVault() {
   const vaultPath = path.join(tmp, '.evil_vault.enc');
   process.env.EVIL_VAULT_PATH = vaultPath;
   process.env.EVIL_VAULT_KEY_PATH = path.join(tmp, '.evil_vault.key');
-  process.env.EVIL_VAULT_KEY = 'correct-horse-battery-staple';
+  const vaultKey = crypto.randomBytes(24).toString('hex');
+  const wrongKey = crypto.randomBytes(24).toString('hex');
+  process.env.EVIL_VAULT_KEY = vaultKey;
 
   const saved = vaultMod.saveVault({ alpha: 'one', beta: 'two' });
   assert.strictEqual(saved, true, 'vault save should succeed');
@@ -62,7 +65,7 @@ async function testVault() {
   assert.deepStrictEqual(loaded, { alpha: 'one', beta: 'two' });
 
   const before = fs.readFileSync(vaultPath);
-  process.env.EVIL_VAULT_KEY = 'wrong-key';
+  process.env.EVIL_VAULT_KEY = wrongKey;
   let threw = false;
   try {
     vaultMod.loadVault();
@@ -82,7 +85,7 @@ async function testVault() {
   const after = fs.readFileSync(vaultPath);
   assert.ok(before.equals(after), 'vault file must remain unchanged after wrong-key save');
 
-  process.env.EVIL_VAULT_KEY = 'correct-horse-battery-staple';
+  process.env.EVIL_VAULT_KEY = vaultKey;
   const restored = vaultMod.loadVault();
   assert.deepStrictEqual(restored, { alpha: 'one', beta: 'two' });
 

@@ -277,12 +277,10 @@ class UnifiedAIClient:
                 if result.strip():
                     return result
                 last_error = RuntimeError("Empty response")
-                logger.warning(f"{title} returned an empty HTTP 200 (attempt {attempt}/{MAX_RETRIES})")
+                logger.warning("%s returned an empty HTTP 200 (attempt %s/%s)", title, attempt, MAX_RETRIES)
             except retryable as e:
                 last_error = e
-                logger.warning(f"{title} transient error on attempt {attempt}/{MAX_RETRIES}: {e}")
-            except httpx.HTTPStatusError:
-                raise
+                logger.warning("%s transient error on attempt %s/%s: %s", title, attempt, MAX_RETRIES, e)
             if attempt < MAX_RETRIES:
                 await asyncio.sleep(2 ** (attempt - 1))
         if last_error:
@@ -653,7 +651,7 @@ def main():
         application.add_error_handler(error_handler)
 
         if ALLOWED_USER_IDS:
-            logger.info(f"Access control enabled for {len(ALLOWED_USER_IDS)} Telegram user ID(s)")
+            logger.info("Access control enabled for %s Telegram user ID(s)", len(ALLOWED_USER_IDS))
         else:
             logger.info("Access control disabled (ALLOWED_USER_IDS unset)")
 

@@ -337,8 +337,9 @@ function renderMatrixDashboard(): void {
   let vaultKeysCount = 0;
   try {
     vaultKeysCount = Object.keys(loadVault()).length;
-  } catch (err: any) {
-    console.log(`${c.red}Vault unreadable: ${err.message}${c.reset}`);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.log(`${c.red}Vault unreadable: ${message}${c.reset}`);
   }
   
   const line1 = `Active Model: ${currentModel.slice(0, 22)}`;
@@ -393,8 +394,9 @@ function runPowerShell(script: string, timeoutMs: number = 30000, extraEnv: Reco
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, ...extraEnv }
     }).trim();
-  } catch (err: any) {
-    const detail = (err.stderr || err.stdout || err.message || 'PowerShell command failed').toString().trim();
+  } catch (err: unknown) {
+    const failure = err as { stderr?: string; stdout?: string; message?: string };
+    const detail = (failure.stderr || failure.stdout || failure.message || 'PowerShell command failed').toString().trim();
     throw new Error(detail || 'PowerShell command failed');
   }
 }
@@ -884,8 +886,9 @@ Write-Output "Win key pressed"
 `;
             try {
               runPowerShell(winPsScript, 5000);
-            } catch (e: any) {
-              return `[KeyPress Error] ${e.message}`;
+            } catch (e: unknown) {
+              const message = e instanceof Error ? e.message : String(e);
+              return `[KeyPress Error] ${message}`;
             }
           }
           else {
@@ -1078,7 +1081,7 @@ Write-Output "$($pos.X),$($pos.Y)"
           const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
           console.log(`  ${c.green}✔ Self-evolution successful! Code compiled in ${elapsed}s.${c.reset}`);
           return `[SelfEvolve Output] Code successfully updated and verified with zero TypeScript compilation errors.\nBuild log:\n${buildOutput.trim()}`;
-        } catch (buildErr: any) {
+        } catch (buildErr: unknown) {
           fs.writeFileSync(targetFile, original, 'utf8');
           try {
             child_process.execSync('npm run build', {
@@ -1086,10 +1089,17 @@ Write-Output "$($pos.X),$($pos.Y)"
               encoding: 'utf8',
               timeout: 60000
             });
-          } catch {}
-          return `[SelfEvolve Build Error] Failed to compile self-evolved code; rolled back '${targetFile}'. ${buildErr.message}`;
+          } catch {
+            // Rollback rebuild is best-effort after restoring the original source.
+          }
+          const message = buildErr instanceof Error ? buildErr.message : String(buildErr);
+          return `[SelfEvolve Build Error] Failed to compile self-evolved code; rolled back '${targetFile}'. ${message}`;
         } finally {
-          try { fs.unlinkSync(backupPath); } catch {}
+          try {
+            fs.unlinkSync(backupPath);
+          } catch {
+            // Backup cleanup should not hide the evolve result.
+          }
         }
       }
 
